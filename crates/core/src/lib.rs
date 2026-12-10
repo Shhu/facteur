@@ -31,6 +31,7 @@ pub mod secrets;
 pub mod smtp;
 pub mod store;
 pub mod sync;
+pub mod tnef;
 pub mod trust;
 pub mod update;
 pub mod utf7;

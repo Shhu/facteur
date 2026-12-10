@@ -1,5 +1,8 @@
 package dev.facteur.mail
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
@@ -11,7 +14,16 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    askForNotifications()
     if (MailListenerService.isEnabled(this)) MailListenerService.start(this)
+  }
+
+  /** Since Android 13, no notification shows (new mail, reminders) until the user allows them.
+   *  The system stops asking by itself once they have been refused twice. */
+  private fun askForNotifications() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
   }
 
   override fun onWebViewCreate(webView: WebView) {

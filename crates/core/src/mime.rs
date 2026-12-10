@@ -7,6 +7,7 @@ use mail_parser::{HeaderValue, MessageParser, MimeHeaders, PartType};
 use crate::error::{Error, Result};
 use crate::model::{Address, Attachment};
 use crate::store::BodyInfo;
+use crate::tnef;
 
 #[derive(Debug, Clone, Default)]
 pub struct HeaderInfo {
@@ -480,7 +481,10 @@ pub fn body_info(raw: &[u8]) -> BodyInfo {
     };
     // The text parts, else ours from the HTML (mail-parser would make one up from the HTML,
     // with no line breaks between blocks).
-    let text = joined_text(msg.raw_message(), msg.text_bodies()).or_else(|| joined_text(msg.raw_message(), msg.html_bodies())).unwrap_or_default();
+    let text = joined_text(msg.raw_message(), msg.text_bodies())
+        .or_else(|| joined_text(msg.raw_message(), msg.html_bodies()))
+        .or_else(|| tnef_parts(&msg).into_iter().find_map(|(_, t)| tnef_text(&t)))
+        .unwrap_or_default();
     // Its first words only: the rest of the body is never walked for 200 characters.
     let preview: String = text
         .lines()
@@ -507,7 +511,8 @@ pub fn body_info(raw: &[u8]) -> BodyInfo {
     BodyInfo {
         preview,
         text,
-        has_attachments: real_attachments(&msg, &shown).next().is_some(),
+        // A winmail.dat counts for the files it holds, not for itself.
+        has_attachments: real_attachments(&msg, &shown).any(|(_, p)| tnef::parse(p.contents()).filter(tnef::Tnef::useful).is_none_or(|t| !t.files.is_empty())),
         link_domains: link_domains(&link_source(&msg)).into_iter().map(|(d, _)| d).collect(),
         list_id: header_info(&msg, 0).list_id,
     }
@@ -638,7 +643,16 @@ pub fn parse_body(raw: &[u8]) -> Result<ParsedBody> {
     let html_body = html_body(&msg);
     let cids = inline_cids(&msg, html_body.as_deref());
 
-    let text = joined_text(msg.raw_message(), msg.text_bodies());
+    let mut text = joined_text(msg.raw_message(), msg.text_bodies());
+    let tnefs = tnef_parts(&msg);
+    // Outlook's rich text alone: the message's own body is in its winmail.dat.
+    let mut html_body = html_body;
+    if html_body.is_none() && text.is_none()
+        && let Some((_, t)) = tnefs.iter().find(|(_, t)| t.html.is_some() || t.text.is_some())
+    {
+        html_body = t.html.clone();
+        text = t.text.clone();
+    }
     let (html, remote, is_plain, shown) = match html_body {
         // mail-parser makes up HTML from the text when there is none: ours is better.
         Some(h) => {
@@ -650,14 +664,28 @@ pub fn parse_body(raw: &[u8]) -> Result<ParsedBody> {
 
     // A message made of thousands of tiny parts would become thousands of chips: the first ones
     // are listed (a real message is far below), the message itself stays readable.
+    // A winmail.dat read is replaced by the files it holds.
     let attachments = real_attachments(&msg, &shown)
-        .take(MAX_LISTED_ATTACHMENTS)
-        .map(|(index, p)| Attachment {
-            index,
-            filename: p.attachment_name().unwrap_or("sans-nom").to_string(),
-            mime: part_mime(p),
-            size: deferred_size(p).unwrap_or_else(|| p.contents().len()),
+        .flat_map(|(index, p)| match tnefs.iter().find(|(i, _)| *i == index) {
+            Some((_, t)) => t
+                .files
+                .iter()
+                .enumerate()
+                .map(|(k, f)| Attachment {
+                    index: nested_index(index, k),
+                    filename: f.name.clone(),
+                    mime: f.mime.clone().unwrap_or_else(|| "application/octet-stream".into()),
+                    size: f.data.len(),
+                })
+                .collect::<Vec<_>>(),
+            None => vec![Attachment {
+                index,
+                filename: p.attachment_name().unwrap_or("sans-nom").to_string(),
+                mime: part_mime(p),
+                size: deferred_size(p).unwrap_or_else(|| p.contents().len()),
+            }],
         })
+        .take(MAX_LISTED_ATTACHMENTS)
         .collect();
 
     let unsubscribe = unsubscribe(&msg);
@@ -736,12 +764,42 @@ pub fn attachment(raw: &[u8], index: usize) -> Result<(String, String, Vec<u8>)>
     let msg = MessageParser::default()
         .parse(raw)
         .ok_or_else(|| Error::Mime(crate::tr!("message illisible", "unreadable message")))?;
-    let part = msg
-        .attachments()
-        .nth(index)
-        .ok_or_else(|| Error::NotFound(crate::tr!("pièce jointe {index}", "attachment {index}")))?;
+    let missing = || Error::NotFound(crate::tr!("pièce jointe {index}", "attachment {index}"));
+    if let Some((outer, inner)) = split_index(index) {
+        let part = msg.attachments().nth(outer).ok_or_else(missing)?;
+        let file = tnef::parse(part.contents()).and_then(|t| t.files.into_iter().nth(inner)).ok_or_else(missing)?;
+        return Ok((file.name, file.mime.unwrap_or_else(|| "application/octet-stream".into()), file.data));
+    }
+    let part = msg.attachments().nth(index).ok_or_else(missing)?;
     let (mime, data) = attachment_file(raw, part);
     Ok((part.attachment_name().unwrap_or("sans-nom").to_string(), mime, data))
+}
+
+/// A file inside a winmail.dat gets an index of its own, far above any real attachment's: the
+/// container's index and the file's rank, read back by [`attachment`].
+const NESTED: usize = 1 << 30;
+const NESTED_SPAN: usize = 1 << 12;
+
+fn nested_index(outer: usize, inner: usize) -> usize {
+    NESTED + outer * NESTED_SPAN + inner
+}
+
+fn split_index(index: usize) -> Option<(usize, usize)> {
+    let n = index.checked_sub(NESTED)?;
+    Some((n / NESTED_SPAN, n % NESTED_SPAN))
+}
+
+/// The winmail.dat attachments that could be read, by their attachment index.
+fn tnef_parts(msg: &mail_parser::Message) -> Vec<(usize, tnef::Tnef)> {
+    msg.attachments()
+        .enumerate()
+        .filter(|(_, p)| tnef::is_tnef(p.contents()))
+        .filter_map(|(i, p)| tnef::parse(p.contents()).filter(tnef::Tnef::useful).map(|t| (i, t)))
+        .collect()
+}
+
+fn tnef_text(t: &tnef::Tnef) -> Option<String> {
+    t.text.clone().or_else(|| t.html.as_deref().map(html_to_text)).filter(|t| !t.trim().is_empty())
 }
 
 /// An attachment as a file: its type and its bytes as sent. mail-parser hands text parts over as
@@ -1987,6 +2045,37 @@ mod tests {
         assert_eq!(body_info(raw).preview, "Bonjour Yann");
         let raw = b"Content-Type: text/plain; charset=utf-8\r\n\r\n<3 merci pour tout\r\n";
         assert_eq!(body_info(raw).preview, "<3 merci pour tout");
+    }
+
+    fn with_winmail(body: &str) -> Vec<u8> {
+        let dat = B64.encode(crate::tnef::tests::sample());
+        format!(
+            "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n{body}--b\r\nContent-Type: application/ms-tnef; name=winmail.dat\r\n\
+             Content-Disposition: attachment; filename=winmail.dat\r\nContent-Transfer-Encoding: base64\r\n\r\n{dat}\r\n--b--\r\n"
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn a_winmail_dat_is_replaced_by_the_files_it_holds() {
+        let raw = with_winmail("Content-Type: text/plain; charset=utf-8\r\n\r\nVoir pi\u{e8}ces jointes.\r\n");
+        let body = parse_body(&raw).unwrap();
+        let names: Vec<&str> = body.attachments.iter().map(|a| a.filename.as_str()).collect();
+        assert_eq!(names, ["COMPTE~1.TXT", "Rapport réunion.pdf"]);
+        assert_eq!(body.attachments[1].mime, "application/pdf");
+        assert_eq!(body.text.as_deref().map(str::trim), Some("Voir pièces jointes."));
+        let (name, mime, data) = attachment(&raw, body.attachments[1].index).unwrap();
+        assert_eq!((name.as_str(), mime.as_str(), data.as_slice()), ("Rapport réunion.pdf", "application/pdf", b"%PDF-1.4 rapport".as_slice()));
+        assert!(attachment(&raw, nested_index(0, 7)).is_err());
+        assert!(body_info(&raw).has_attachments);
+    }
+
+    #[test]
+    fn a_message_written_only_in_winmail_dat_shows_its_text() {
+        let raw = with_winmail("");
+        let body = parse_body(&raw).unwrap();
+        assert!(body.html.contains("voici les documents"));
+        assert_eq!(body_info(&raw).preview, "Bonjour, voici les documents.");
     }
 
     #[test]
