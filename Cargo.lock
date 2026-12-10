@@ -1407,7 +1407,7 @@ dependencies = [
 
 [[package]]
 name = "facteur-app"
-version = "0.9.24"
+version = "0.9.25"
 dependencies = [
  "chrono",
  "facteur-core",
