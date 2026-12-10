@@ -2,7 +2,7 @@ import { invoke } from '~/utils/ipc'
 import type { AccountColor, AccountColorName } from '~/utils/accountColors'
 import type { Diagnostics, LogLine } from '~/composables/usePerf'
 import type {
-  Account, AccountStats, AddressBookStatus, CalendarEvent, CalendarInfo, EventAnswer, EventQuery, EventSearch, EventDraft, SeriesRepeat, CalendarStatus, AiStatus, FoundEvent, OpsDetails, Address, Coverage, MailClientStatus, BackupManifest, BackupMessage, BackupStats, BackupStatus, Catalog, AttachmentReport, Category, CategoryUnread, Dashboard, Discovered, Draft, FolderSummary, FollowUp, HeldSender, Identity, Rule, RulePreview, LinkFacts, LinkReport, Outgoing, Mailbox, MessageDetail, MessageSummary, NewAccount, OAuthIdentity, OAuthProvider, OpsStatus, Unsubscribed,
+  Account, AccountStats, AddressBookStatus, CalendarEvent, CalendarInfo, EventAnswer, EventQuery, EventSearch, EventDraft, SeriesRepeat, CalendarStatus, AiStatus, FoundEvent, OpsDetails, Address, Coverage, MailClientStatus, BackupManifest, BackupMessage, BackupStats, BackupStatus, Catalog, AttachmentReport, Category, CategoryUnread, Dashboard, Discovered, Draft, FolderSummary, FollowUp, HeldSender, Identity, Rule, RulePreview, LinkFacts, LinkReport, Outgoing, OutgoingView, Mailbox, MessageDetail, MessageSummary, NewAccount, OAuthIdentity, OAuthProvider, OpsStatus, Unsubscribed,
   RestoreFilter, RestoreRequest, RestoreStats, Screen, Screening, SimilarCriteria, SimilarFacets, SimilarResult, ThreadFilter, ThreadSummary
 } from '~/utils/types'
 
@@ -171,6 +171,8 @@ export const api = {
   send: (draft: Draft, sendAt: number | null = null, remindAfter: number | null = null) =>
     invoke<number | null>('send', { draft, sendAt, remindAfter }),
   outbox: () => invoke<Outgoing[]>('outbox'),
+  /** `null` once it has left the outbox. */
+  outgoingView: (id: number) => invoke<OutgoingView | null>('outgoing_view', { id }),
   /** `recent`: how many recent messages to list (50 by default). */
   folderSummary: (mailboxId: number, recent?: number) => invoke<FolderSummary>('folder_summary', { mailboxId, recent }),
   /** Sub-folders included; 50 by default. */

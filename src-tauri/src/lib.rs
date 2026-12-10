@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use facteur_core::{
     Account, AccountStats, SimilarCriteria, SimilarFacets, SimilarResult, Address, BackupMessage, BackupStats, BackupStatus, Catalog, Dashboard, Discovered, Draft, Engine, Error, Event, FlagKind, FollowUp, Mailbox, MessageDetail, MessageSummary, NewAccount,
-    Manifest, OAuthIdentity, OAuthProvider, OpsStatus, Outgoing, Unsubscribed, RestoreFilter, RestoreRequest, RestoreStats, ThreadFilter, ThreadSummary,
+    Manifest, OAuthIdentity, OAuthProvider, OpsStatus, Outgoing, OutgoingView, Unsubscribed, RestoreFilter, RestoreRequest, RestoreStats, ThreadFilter, ThreadSummary,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -987,6 +987,11 @@ async fn outbox(engine: Eng<'_>) -> Res<Vec<Outgoing>> {
 }
 
 #[tauri::command]
+async fn outgoing_view(engine: Eng<'_>, id: i64) -> Res<Option<OutgoingView>> {
+    blocking(&engine, move |e| e.outgoing_view(id)).await
+}
+
+#[tauri::command]
 async fn cancel_send(engine: Eng<'_>, id: i64) -> Res<Draft> {
     blocking(&engine, move |e| e.cancel_send(id)).await
 }
@@ -1598,6 +1603,7 @@ pub fn run() {
             trash_folder,
             send,
             outbox,
+            outgoing_view,
             inspect_link,
             check_link,
             folder_summary,

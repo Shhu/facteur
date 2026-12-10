@@ -999,23 +999,13 @@ useEventListener('keydown', (e: KeyboardEvent) => {
             <span class="h-px flex-1 bg-(--ui-border)" />
           </button>
         </template>
-        <div
+        <OutgoingCard
           v-for="l in pendingReplies"
           :key="`out-${l.item.id}`"
-          class="rounded-2xl border border-dashed border-default bg-(--surface-card) px-5 py-4"
-          :class="l.item.state === 'failed' && l.sentAt === null ? 'border-error/50' : ''"
-        >
-          <div class="flex items-center gap-2 text-sm">
-            <UIcon
-              :name="l.sentAt !== null ? 'i-lucide-check' : l.item.state === 'failed' ? 'i-lucide-circle-alert' : 'i-lucide-loader-circle'"
-              class="size-4 shrink-0"
-              :class="l.sentAt !== null ? 'text-success' : l.item.state === 'failed' ? 'text-error' : 'animate-spin text-muted'"
-            />
-            <span class="font-semibold text-highlighted">{{ $t('mail.threadView.outgoing.you') }}</span>
-            <span class="text-muted">· {{ leavingLabel(l) }}</span>
-          </div>
-          <p v-if="ownText(l.item.preview)" class="mt-2 line-clamp-6 whitespace-pre-line text-sm text-default">{{ ownText(l.item.preview) }}</p>
-        </div>
+          :leaving="l"
+          :label="leavingLabel(l)"
+          :fallback="ownText(l.item.preview)"
+        />
       </div>
     </template>
 

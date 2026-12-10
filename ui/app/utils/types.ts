@@ -276,6 +276,17 @@ export interface Outgoing {
   preview: string
 }
 
+export interface OutgoingView {
+  from: Address | null
+  to: Address[]
+  cc: Address[]
+  html: string
+  is_plain: boolean
+  has_remote_content: boolean
+  image_hosts: string[]
+  attachments: string[]
+}
+
 export interface FollowUp {
   id: number
   account_id: number

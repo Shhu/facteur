@@ -5461,6 +5461,11 @@ impl Store {
         Ok(rows)
     }
 
+    pub fn outgoing_draft(&self, id: i64) -> Result<Option<Draft>> {
+        let row: Option<String> = self.read().query_row("SELECT draft FROM outbox WHERE id = ?1", [id], |r| r.get(0)).optional()?;
+        row.map(|d| Ok(serde_json::from_str(&d)?)).transpose()
+    }
+
     /// Next planned send (failures aside), to set the scheduler's wake-up.
     pub fn next_outgoing(&self) -> Result<Option<i64>> {
         Ok(self.read().query_row("SELECT MIN(send_at) FROM outbox WHERE state = 'pending'", [], |r| r.get(0))?)

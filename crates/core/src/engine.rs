@@ -5060,6 +5060,26 @@ impl Engine {
         self.store.outbox()
     }
 
+    /// Built and read as the real message will be, its attachments named only (not encoded).
+    pub fn outgoing_view(&self, id: i64) -> Result<Option<OutgoingView>> {
+        let Some(draft) = self.store.outgoing_draft(id)? else { return Ok(None) };
+        let account = self.store.account(draft.account_id)?;
+        let attachments = draft.attachments.iter().map(|a| a.filename.clone()).chain(draft.forwarded.iter().map(|a| a.filename.clone())).collect();
+        let message = smtp::build(&account, &Draft { attachments: Vec::new(), forwarded: Vec::new(), ..draft }, None, &[], true)?;
+        let parsed = mime::parse_body(&message.formatted())?;
+        let (image_hosts, _) = self.image_hosts(&parsed.remote, false)?;
+        Ok(Some(OutgoingView {
+            from: parsed.headers.from,
+            to: parsed.headers.to,
+            cc: parsed.headers.cc,
+            html: parsed.html,
+            is_plain: parsed.is_plain,
+            has_remote_content: parsed.has_remote_content,
+            image_hosts,
+            attachments,
+        }))
+    }
+
     /// It goes back to Drafts (it left it when queued) under the same Message-ID: closing the
     /// composer without a change does not lose it.
     pub fn cancel_send(self: &Arc<Self>, id: i64) -> Result<Draft> {
@@ -9256,6 +9276,31 @@ mod tests {
             })
             .unwrap();
         (dir, engine, acc)
+    }
+
+    #[test]
+    fn a_reply_on_its_way_reads_as_its_copy_in_sent_will() {
+        let (_dir, engine, acc) = test_engine();
+        let draft = Draft {
+            account_id: acc,
+            to: vec!["Ann <ann@example.com>".into()],
+            cc: vec!["bob@example.com".into()],
+            subject: "Re: x".into(),
+            body: "Hello".into(),
+            html: Some("<p>Hello <b>Ann</b></p><img src=\"https://cdn.example.net/a.png\">".into()),
+            attachments: vec![OutgoingAttachment { filename: "a.pdf".into(), mime: "application/pdf".into(), data: "JVBERg==".into() }],
+            ..Draft::default()
+        };
+        let id = engine.store.queue_outgoing(&draft, 0, false, None).unwrap();
+        let view = engine.outgoing_view(id).unwrap().unwrap();
+        assert_eq!(view.from.unwrap().email, "y@example.org");
+        assert_eq!(view.to[0].email, "ann@example.com");
+        assert_eq!(view.cc[0].email, "bob@example.com");
+        assert!(view.html.contains("<b>Ann</b>"), "{}", view.html);
+        assert!(!view.is_plain && view.has_remote_content);
+        assert_eq!(view.attachments, ["a.pdf"]);
+        engine.store.take_outgoing(id).unwrap();
+        assert!(engine.outgoing_view(id).unwrap().is_none());
     }
 
     /// Answers the commands opening a message needs, with `whole` as the message (UID 7) and

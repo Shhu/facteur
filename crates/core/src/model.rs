@@ -698,6 +698,20 @@ pub struct Outgoing {
     pub preview: String,
 }
 
+/// A message of the outbox as its copy in Sent will read: what the conversation shows meanwhile.
+#[derive(Debug, Clone, Serialize)]
+pub struct OutgoingView {
+    pub from: Option<Address>,
+    pub to: Vec<Address>,
+    pub cc: Vec<Address>,
+    /// Sanitized, as [`MessageDetail::html`].
+    pub html: String,
+    pub is_plain: bool,
+    pub has_remote_content: bool,
+    pub image_hosts: Vec<String>,
+    pub attachments: Vec<String>,
+}
+
 /// A sent message still unanswered when its reminder is due.
 #[derive(Debug, Clone, Serialize)]
 pub struct FollowUp {
