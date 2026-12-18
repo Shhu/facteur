@@ -7541,7 +7541,11 @@ impl Engine {
         let mut map = self.idle_renew.lock().unwrap();
         let renew = map.entry(account_id).or_default();
         if renew.cut(held) {
-            tracing::info!("account {account_id}: IDLE renewed every {} s (the server cuts silent connections)", renew.every.as_secs());
+            if renew.every < IDLE_RENEW {
+                tracing::info!("account {account_id}: IDLE renewed every {} s (the server cuts silent connections)", renew.every.as_secs());
+            } else {
+                tracing::info!("account {account_id}: IDLE renewed every {} s again (cut all the same: the network, not the server)", renew.every.as_secs());
+            }
         }
     }
 
@@ -8292,19 +8296,25 @@ impl Default for IdleRenew {
 }
 
 impl IdleRenew {
-    /// Two cuts in a row before the term (a minute or more in) mean the server drops a silent
-    /// connection: IDLE is renewed a good margin before the shorter of them (never under 45 s).
-    /// Returns whether the delay changed.
+    /// Two cuts in a row before the term (a minute or more in), after about the same time, mean
+    /// the server drops a silent connection: IDLE is renewed a good margin before the shorter of
+    /// them (never under 45 s). Cuts at scattered times are the network's. A cut despite a
+    /// shortened term shows it was not the server's habit: back to the usual term. Returns whether
+    /// the delay changed.
     fn cut(&mut self, held: Duration) -> bool {
         self.cut_at(held, Instant::now())
     }
 
     fn cut_at(&mut self, held: Duration, now: Instant) -> bool {
+        if self.every < IDLE_RENEW {
+            *self = Self::default();
+            return true;
+        }
         if held < Duration::from_secs(60) || held >= self.every {
             return false;
         }
         let Some((before, at)) = self.unconfirmed.replace((held, now)) else { return false };
-        if now.saturating_duration_since(at) > IDLE_CUTS_APART {
+        if now.saturating_duration_since(at) > IDLE_CUTS_APART || before.max(held) - before.min(held) > before.max(held) / 5 {
             return false;
         }
         self.unconfirmed = None;
@@ -8608,14 +8618,17 @@ mod tests {
         r.held_full();
         assert!(!r.cut(secs(90)));
         assert_eq!(r.every, IDLE_RENEW);
-        // Cut again before the term: renewed well before the shorter cut.
-        assert!(r.cut(secs(120)));
+        // Cut again before the term, after about the same time: renewed well before the shorter cut.
+        assert!(r.cut(secs(100)));
         assert_eq!(r.every, secs(54));
-        assert!(!r.cut(secs(30)));
-        assert!(!r.cut(secs(30)));
-        assert!(!r.cut(secs(60)));
-        assert!(!r.cut(secs(60)));
-        assert_eq!(r.every, secs(54));
+        // Cut all the same: the network, back to the usual term.
+        assert!(r.cut(secs(30)));
+        assert_eq!(r.every, IDLE_RENEW);
+        // Cuts at scattered times: no habit of the server's.
+        let mut scattered = IdleRenew::default();
+        assert!(!scattered.cut(secs(84)));
+        assert!(!scattered.cut(secs(545)));
+        assert_eq!(scattered.every, IDLE_RENEW);
         // Two blips hours apart: no habit of the server's.
         let mut apart = IdleRenew::default();
         let now = Instant::now();
